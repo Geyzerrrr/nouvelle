@@ -1,85 +1,113 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PROCEDURES, GOALS } from '../catalog.mjs';
-import { moscowToday, parseDate, addDays, daysBetween, nextAnnual, createPlan, exportCalendar, planText } from '../planner.mjs';
-const TODAY = '2026-12-15';
-const base = { date: '2026-12-31', eventName: 'Новый год', eventId: 'newyear', goal: 'glow', gentle: true, course: false, screening: 'clear' };
-test('calendar dates, leap years and Moscow midnight are deterministic', () => {
-  assert.equal(parseDate('2027-02-29'), null);
-  assert.equal(parseDate('2028-02-29')?.toISOString().slice(0, 10), '2028-02-29');
-  assert.equal(addDays('2028-02-28', 1), '2028-02-29');
-  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
-  assert.equal(daysBetween('2026-12-31', '2027-01-01'), 1);
-  assert.equal(moscowToday(new Date('2026-12-14T21:00:00Z')), '2026-12-15');
-  assert.equal(nextAnnual(12, 31, '2027-01-01'), '2027-12-31');
-  assert.equal(nextAnnual(2, 14, '2027-03-01'), '2028-02-14');
+import { readFile } from 'node:fs/promises';
+import { PROCEDURES,PROCEDURE_MAP,GOALS } from '../catalog.mjs';
+import { moscowToday,parseDate,addDays,daysBetween,nextAnnual,normalizeGoals,resolveSelections,eligibleProcedures,variantNeedsNeedles,separationDays,createPlan,exportCalendar,planText } from '../planner.mjs';
+const TODAY='2026-12-15';
+const base={date:'2027-03-08',eventName:'8 Марта',goals:['glow'],gentle:true,screening:'clear',course:false};
+const procedureVisits=plan=>plan.visits.filter(v=>v.kind==='procedure');
+function assertValidPlan(plan,input){
+ const visits=procedureVisits(plan);
+ assert.equal(new Set(plan.visits.map(v=>v.id)).size,plan.visits.length,'unique visit IDs');
+ for(let i=0;i<visits.length;i++){
+  const visit=visits[i],p=PROCEDURE_MAP.get(visit.procedureId),v=p.variants.find(v=>v.id===visit.variantId);
+  assert.ok(!p.doctorOnly);assert.ok(visit.date>=addDays(TODAY,2));assert.ok(daysBetween(visit.date,plan.eventDate)>=p.bufferDays);
+  if(input.gentle!==false)assert.ok(!variantNeedsNeedles(p,v));
+  for(let j=0;j<i;j++)assert.ok(Math.abs(daysBetween(visits[j].date,visit.date))>=separationDays(visit,visits[j]),`${visit.id} / ${visits[j].id}`);
+ }
+ assert.equal(plan.input.screening,undefined);
+}
+test('calendar dates, leap years and Moscow midnight remain deterministic',()=>{
+ assert.equal(parseDate('2027-02-29'),null);assert.equal(parseDate('2028-02-29')?.toISOString().slice(0,10),'2028-02-29');
+ assert.equal(addDays('2028-02-28',1),'2028-02-29');assert.equal(addDays('2026-12-31',1),'2027-01-01');
+ assert.equal(moscowToday(new Date('2026-12-14T21:00:00Z')),'2026-12-15');assert.equal(nextAnnual(2,14,'2027-03-01'),'2028-02-14');
 });
-test('invalid, past, same-day and excessive event dates are rejected', () => {
-  for (const date of ['', 'not-a-date', '2027-02-30', '2026-12-14', TODAY, '2030-01-01']) assert.throws(() => createPlan({ ...base, date }, TODAY));
-  assert.throws(() => createPlan({ ...base, goal: 'unknown' }, TODAY));
+test('invalid event dates and empty focus are rejected',()=>{
+ for(const date of['','2027-02-30','2026-12-14',TODAY,'2030-01-01'])assert.throws(()=>createPlan({...base,date},TODAY));
+ assert.throws(()=>createPlan({...base,goals:[]},TODAY));assert.throws(()=>createPlan({...base,goals:['unknown']},TODAY));
 });
-test('a 16-day gentle plan has a consultation, one care visit and a seven-day buffer', () => {
-  const plan = createPlan(base, TODAY);
-  assert.equal(plan.status, 'draft');
-  assert.equal(plan.visits[0].kind, 'consultation');
-  assert.equal(plan.visits[1].date, '2026-12-24');
-  assert.equal(plan.visits.length, 2);
-  assert.equal(plan.procedure.category, 'care');
-  assert.equal(plan.bufferDays, 7);
+test('all non-excluded official price rows are covered exactly once',async()=>{
+ const coverage=JSON.parse(await readFile(new URL('../catalog-coverage.json',import.meta.url),'utf8'));
+ const variants=PROCEDURES.filter(p=>p.source==='https://nouvelle.clinic/price').flatMap(p=>p.variants);
+ assert.equal(coverage.sourceRows,488);assert.equal(coverage.includedRows,438);assert.equal(coverage.excludedRows,50);
+ assert.equal(variants.length,438);assert.equal(coverage.includedRows+coverage.excludedRows,coverage.sourceRows);
+ assert.deepEqual(variants.map(v=>v.id).sort(),coverage.included.map(v=>v.id).sort());
+ assert.equal(new Set(variants.map(v=>v.id)).size,variants.length);
+ assert.ok(!variants.some(v=>/пирсинг|\bУЗИ\b|УЗ-цервикометр|ультразвуковое исследование|дуплексное сканирование/i.test(v.title)));
+ assert.ok(PROCEDURE_MAP.has('ultraformer'));assert.ok(PROCEDURE_MAP.has('geneo'));
+ for(const p of PROCEDURES)assert.ok(p.variants.length,`${p.id} has variants`);
 });
-test('close events and screening uncertainty produce consultation only', () => {
-  for (const screening of ['consult', '', undefined]) {
-    const plan = createPlan({ ...base, date: addDays(TODAY, 150), gentle: false, goal: 'lips', screening }, TODAY);
-    assert.equal(plan.procedure, null); assert.equal(plan.visits.length, 1); assert.equal(plan.visits[0].kind, 'consultation');
-    assert.equal(plan.input.screening, undefined);
-  }
-  for (const days of [1, 2, 8]) assert.equal(createPlan({ ...base, date: addDays(TODAY, days) }, TODAY).status, 'consultation');
+test('face, body and multiple focus choices produce one combined plan',()=>{
+ const input={...base,goals:['glow','hydration','body-contours','hair-removal']};
+ const plan=createPlan(input,TODAY);assertValidPlan(plan,input);
+ assert.deepEqual(plan.goals,input.goals);assert.ok(plan.procedures.some(p=>p.regions.includes('face')));assert.ok(plan.procedures.some(p=>p.regions.includes('body')));
+ assert.equal(plan.procedures.filter(p=>p.id==='histolab').length,1,'same care covers two goals without duplication');
+ assert.ok(plan.procedures.some(p=>p.id==='rsleek'));assert.ok(plan.procedures.some(p=>p.id==='laser-women'));
 });
-test('too-short invasive plans fall back explicitly and never squeeze recovery', () => {
-  const plan = createPlan({ ...base, goal: 'lips', gentle: false }, TODAY);
-  assert.equal(plan.procedure.category, 'care');
-  assert.ok(plan.messages.some(m => m.includes('не заменяет')));
-  assert.equal(plan.visits.filter(v => v.kind === 'procedure').length, 1);
+test('needle-free mode permits devices and excludes injections, RF needles and tattooing',()=>{
+ assert.ok(eligibleProcedures({goal:'tone',gentle:true}).some(p=>p.id==='ipl'));
+ assert.ok(eligibleProcedures({goal:'firmness',gentle:true}).some(p=>p.id==='indiba'));
+ for(const goal of GOALS)assert.ok(eligibleProcedures({goal:goal.id,gentle:true}).every(p=>!p.injection));
+ const p=createPlan({...base,goals:['expression','permanent','lips']},TODAY);
+ assert.equal(procedureVisits(p).length,0);assert.equal(p.pending.length,3);
 });
-test('course fits its intervals, with explicit partial-course notice when needed', () => {
-  const input = { ...base, goal: 'texture', gentle: false, procedureId: 'mandelac', course: true };
-  const full = createPlan({ ...input, date: addDays(TODAY, 100) }, TODAY);
-  const visits = full.visits.filter(v => v.kind === 'procedure');
-  assert.equal(visits.length, 3); assert.equal(full.courseComplete, true);
-  assert.equal(daysBetween(visits[0].date, visits[1].date), 21);
-  assert.equal(daysBetween(visits[1].date, visits[2].date), 21);
-  const partial = createPlan({ ...input, date: addDays(TODAY, 50) }, TODAY);
-  assert.equal(partial.visits.filter(v => v.kind === 'procedure').length, 2);
-  assert.equal(partial.courseComplete, false);
-  assert.ok(partial.messages.some(m => m.includes('часть курса')));
+test('explicitly chosen body zones and packages survive selection and planning',()=>{
+ const rs=PROCEDURE_MAP.get('rsleek'),variant=rs.variants.find(v=>v.count===5);
+ const input={...base,date:addDays(TODAY,150),goals:['body-contours'],manualServices:[{procedureId:rs.id,variantId:variant.id}]};
+ const plan=createPlan(input,TODAY);assertValidPlan(plan,input);
+ assert.equal(procedureVisits(plan).length,5);assert.ok(procedureVisits(plan).every(v=>v.variantId===variant.id));
+ assert.equal(plan.input.manualServices[0].variantId,variant.id);
+ const rf=PROCEDURE_MAP.get('rf'),body=rf.variants.find(v=>v.title.includes('живот'));
+ const all={...base,date:addDays(TODAY,200),gentle:false,goals:['body-tone'],manualServices:[{procedureId:'rf',variantId:body.id}]};
+ const bodyPlan=createPlan(all,TODAY);assertValidPlan(bodyPlan,all);assert.deepEqual(procedureVisits(bodyPlan)[0].regions,['body']);
 });
-test('scheduling invariants hold for every goal across 730 days, both modes and course choices', () => {
-  for (const goal of GOALS) for (const gentle of [true, false]) for (const course of [true, false]) for (let days = 1; days <= 730; days++) {
-    const plan = createPlan({ ...base, goal: goal.id, gentle, course, date: addDays(TODAY, days) }, TODAY);
-    const visits = plan.visits.filter(v => v.kind === 'procedure');
-    if (plan.status === 'consultation') assert.equal(visits.length, 0);
-    else {
-      assert.ok(plan.procedure);
-      assert.ok(visits.every(v => v.date >= addDays(TODAY, 2)));
-      assert.ok(visits.every(v => daysBetween(v.date, plan.eventDate) >= plan.procedure.bufferDays));
-      if (gentle) assert.equal(plan.procedure.category, 'care');
-      for (let i = 1; i < visits.length; i++) assert.ok(daysBetween(visits[i - 1].date, visits[i].date) >= plan.procedure.intervalDays);
-      assert.ok(new Set(visits.map(v => v.title)).size <= 1);
-    }
-  }
+test('medical procedures, drugs and gynecology are included for discussion, never automatically prescribed',()=>{
+ const ids=['medical-procedures','medical-support','gyne-treatment','genetics','skin-removal','lipolysis','rehabilitation'];
+ for(const id of ids){
+  const input={...base,goals:[],gentle:false,manualServices:[{procedureId:id,variantId:PROCEDURE_MAP.get(id).variants[0].id}]};
+  const plan=createPlan(input,TODAY);assert.equal(procedureVisits(plan).length,0);assert.equal(plan.pending.length,1);assert.ok(plan.visits.some(v=>v.kind==='consultation'));
+  assert.ok(planText(plan).includes('ДАТЫ ПОСЛЕ КОНСУЛЬТАЦИИ'));assert.ok(!exportCalendar(plan).includes('SUMMARY:Обсудить: '+plan.pending[0].title));
+ }
 });
-test('ICS contains tentative all-day events, escaped text, CRLF and valid UTF-8 folding', () => {
-  const plan = createPlan({ ...base, eventName: 'Событие, с; деталями\nНовая строка ' + 'Я'.repeat(50) }, TODAY);
-  const content = exportCalendar(plan, new Date('2026-12-15T12:00:00Z'));
-  assert.ok(content.startsWith('BEGIN:VCALENDAR\r\n'));
-  assert.equal((content.match(/BEGIN:VEVENT/g) || []).length, plan.visits.length + 1);
-  assert.equal((content.match(/STATUS:TENTATIVE/g) || []).length, plan.visits.length + 1);
-  assert.ok(content.includes('DTSTART;VALUE=DATE:20261231'));
-  assert.ok(content.includes('Событие\\, с\\; деталями\\n'));
-  assert.ok(content.split('\r\n').every(line => new TextEncoder().encode(line).length <= 75));
-  assert.ok(planText(plan).includes('ПРЕДВАРИТЕЛЬНЫЙ ПЛАН'));
+test('screening uncertainty never generates procedures and is not stored',()=>{
+ for(const screening of['consult','',undefined]){
+  const plan=createPlan({...base,goals:GOALS.map(g=>g.id),gentle:false,screening},TODAY);
+  assert.equal(procedureVisits(plan).length,0);assert.ok(plan.pending.length);assert.equal(plan.input.screening,undefined);
+ }
 });
-test('catalog procedures are real named services with source, reserve and individual recovery information', () => {
-  assert.equal(new Set(PROCEDURES.map(p => p.id)).size, PROCEDURES.length);
-  for (const p of PROCEDURES) { assert.equal(p.source, 'https://nouvelle.clinic/price'); assert.ok(p.bufferDays > 0); assert.ok(p.recoveryDetail.length > 50); }
+test('close events retain all selected tasks for discussion instead of inserting unrelated face care',()=>{
+ const input={...base,date:addDays(TODAY,8),goals:['body-tone','hair-removal'],gentle:false};
+ const plan=createPlan(input,TODAY);assert.equal(procedureVisits(plan).length,0);assert.equal(plan.pending.length,2);assert.ok(!plan.procedures.some(p=>p.id==='histolab'));
+});
+test('multiple invasive methods are separated and courses are never compressed',()=>{
+ const input={...base,date:addDays(TODAY,240),goals:['tone','firmness','expression','lips','body-tone'],gentle:false,course:true};
+ const plan=createPlan(input,TODAY);assertValidPlan(plan,input);assert.ok(plan.procedures.length>=4);
+ const peel={...base,date:addDays(TODAY,50),goals:['texture'],course:true};
+ const partial=createPlan(peel,TODAY);assertValidPlan(partial,peel);assert.equal(procedureVisits(partial).length,2);assert.equal(partial.courseComplete,false);
+ assert.ok(partial.messages.some(m=>m.includes('часть')));
+});
+test('legacy saved inputs migrate, unknown choices cannot introduce foreign procedures',()=>{
+ assert.deepEqual(normalizeGoals({goal:'glow'}),['glow']);
+ const plan=createPlan({date:base.date,eventName:'Событие',goal:'glow',procedureId:'histolab-glow',gentle:true,screening:'clear'},TODAY);
+ assert.equal(plan.procedure.id,'histolab');
+ assert.deepEqual(resolveSelections({...base,manualServices:[{procedureId:'fake',variantId:'fake'}]}).map(s=>s.procedureId),['histolab']);
+});
+test('scheduling invariants hold for every focus, 730 horizons, both modes and course preferences',()=>{
+ for(const goal of GOALS)for(const gentle of[true,false])for(const course of[true,false])for(let days=1;days<=730;days++){
+  const input={...base,goals:[goal.id],gentle,course,date:addDays(TODAY,days)};assertValidPlan(createPlan(input,TODAY),input);
+ }
+});
+test('combined plans preserve spacing at short and long horizons',()=>{
+ const groups=[['glow','hydration','body-contours','hair-removal'],['tone','firmness','expression','lips'],['body-tone','body-skin','body-contours'],['hair','women-health','skin-health','wellbeing'],GOALS.map(g=>g.id)];
+ for(const goals of groups)for(const gentle of[true,false])for(const course of[true,false])for(const days of[1,9,21,45,90,180,365,730]){
+  const input={...base,goals,gentle,course,date:addDays(TODAY,days)};assertValidPlan(createPlan(input,TODAY),input);
+ }
+});
+test('ICS keeps tentative dates, correct UTF-8 folding and no undated medical tasks',()=>{
+ const plan=createPlan({...base,eventName:'Событие, с; деталями\nНовая строка',goals:['glow','body-contours','women-health']},TODAY);
+ const content=exportCalendar(plan,new Date('2026-12-15T12:00:00Z'));
+ assert.equal((content.match(/BEGIN:VEVENT/g)||[]).length,plan.visits.length+1);
+ assert.equal((content.match(/STATUS:TENTATIVE/g)||[]).length,plan.visits.length+1);
+ assert.ok(content.includes('DTSTART;VALUE=DATE:20270308'));assert.ok(content.includes('Событие\\, с\\; деталями\\n'));
+ assert.ok(content.split('\r\n').every(line=>new TextEncoder().encode(line).length<=75));
 });

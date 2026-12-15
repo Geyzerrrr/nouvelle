@@ -1,6 +1,6 @@
 {
   "name": "nouvelle-beauty-planner",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Бьюти-планер Nouvelle Clinic для Telegram Mini Apps и GitHub Pages",
@@ -8,7 +8,7 @@
     "dev": "node scripts/serve.mjs",
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check app.mjs && node --check planner.mjs && node --check catalog.mjs"
+    "check": "node --check app.mjs && node --check planner.mjs && node --check planning.mjs && node --check dates.mjs && node --check catalog.mjs && node --check services-data.mjs"
   },
   "engines": { "node": ">=22" }
 }
