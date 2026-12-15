@@ -243,16 +243,24 @@ document.addEventListener('click', e => {
 });
 modal.addEventListener('click', e => { if (e.target === modal) { const r = modal.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) modal.close(); } });
 document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
-const telegram = window.Telegram?.WebApp;
+let telegram = window.Telegram?.WebApp;
+let telegramInitialized = false;
 function telegramBack() { if (modal.open) modal.close(); else if (state.view !== 'planner') go('planner'); else if (state.step > 1) { state.step--; render(); } }
 function updateTelegramBack() { try { if (telegram?.initData && telegram.BackButton) (state.view !== 'planner' || state.step > 1) ? telegram.BackButton.show() : telegram.BackButton.hide(); } catch { /* Works in a browser too. */ } }
-try {
-  if (telegram?.initData) {
+function initializeTelegram() {
+ try {
+  telegram = window.Telegram?.WebApp;
+  if (telegram?.initData && !telegramInitialized) {
+    telegramInitialized = true;
     telegram.ready(); telegram.expand(); telegram.setHeaderColor('#ffffff'); telegram.setBackgroundColor('#ffffff');
     if (telegram.isVersionAtLeast?.('7.10')) telegram.setBottomBarColor('#ffffff');
     telegram.BackButton?.onClick(telegramBack);
     const syncInsets = () => { const safe = telegram.contentSafeAreaInset || {}; const system = telegram.safeAreaInset || {}; document.documentElement.style.setProperty('--tg-top-inset', `${Math.max(safe.top || 0, system.top || 0)}px`); document.documentElement.style.setProperty('--tg-bottom-inset', `${Math.max(safe.bottom || 0, system.bottom || 0)}px`); };
     syncInsets(); telegram.onEvent('safeAreaChanged', syncInsets); telegram.onEvent('contentSafeAreaChanged', syncInsets);
+    updateTelegramBack();
   }
-} catch { /* A missing/older Telegram bridge never blocks the planner. */ }
+ } catch { /* A missing/older Telegram bridge never blocks the planner. */ }
+}
+document.querySelector('#telegram-sdk')?.addEventListener('load', initializeTelegram, { once: true });
+initializeTelegram();
 render();
