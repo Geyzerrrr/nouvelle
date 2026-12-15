@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#48007c">
+  <meta name="description" content="Бьюти-планер Нувель Клиник: предварительный календарь процедур к вашему событию с запасом времени на восстановление.">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Бьюти-планер — Нувель Клиник</title>
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="./assets/fonts/tt-runs-regular.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="./style.css">
+  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">К содержимому</a>
+  <div class="site-shell">
+    <header class="header">
+      <a href="https://nouvelle.clinic" class="brand" target="_blank" rel="noopener noreferrer" aria-label="Сайт Нувель Клиник"><img src="./assets/logo.svg" width="200" height="37" alt="Нувель Клиник"><span>Медицина для качества жизни</span></a>
+      <nav class="desktop-nav" aria-label="Основная навигация"><button class="nav-link active" data-view="planner">Планер</button><button class="nav-link" data-view="plan">Мой план<span class="saved-dot" hidden></span></button><button class="nav-link" data-view="catalog">Процедуры</button></nav>
+      <a class="header-book booking-link" href="https://klientiks.ru/app2/OOOKLINIKA?utm_source=planer" target="_blank" rel="noopener noreferrer">Записаться в клинику</a>
+    </header>
+    <main id="main" tabindex="-1"></main>
+    <footer class="footer"><span>Нувель Клиник · Москва</span><button data-action="about">О планере и данных</button><span>Имеются противопоказания.<br>Необходима консультация специалиста.</span></footer>
+  </div>
+  <nav class="mobile-nav" aria-label="Навигация приложения"><button class="active" data-view="planner"><span data-icon="calendar"></span>Планер</button><button data-view="plan"><span data-icon="bookmark"></span>Мой план</button><button data-view="catalog"><span data-icon="grid"></span>Процедуры</button></nav>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <dialog id="modal"><div id="modal-content"></div><button class="modal-close icon-button" aria-label="Закрыть окно" data-action="close-modal">✕</button></dialog>
+  <noscript><p class="noscript">Для работы планера включите JavaScript. <a href="https://klientiks.ru/app2/OOOKLINIKA?utm_source=planer">Записаться в Нувель Клиник</a></p></noscript>
+</body>
+</html>

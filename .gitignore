@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.DS_Store
+.env*
+!.env.example
+.openai/
+*.zip
+qa-mobile.html
