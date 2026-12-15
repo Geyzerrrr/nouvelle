@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PROCEDURES,PROCEDURE_MAP,GOALS } from '../catalog.mjs';
-import { moscowToday,parseDate,addDays,daysBetween,nextAnnual,normalizeGoals,resolveSelections,eligibleProcedures,variantNeedsNeedles,separationDays,createPlan,exportCalendar,planText } from '../planner.mjs';
+import { moscowToday,parseDate,addDays,daysBetween,nextAnnual,normalizeGoals,resolveSelections,eligibleProcedures,variantNeedsNeedles,separationDays,createPlan,automaticChoices,exportCalendar,planText } from '../planner.mjs';
 const TODAY='2026-12-15';
 const base={date:'2027-03-08',eventName:'8 Марта',goals:['glow'],gentle:true,screening:'clear',course:false};
 const procedureVisits=plan=>plan.visits.filter(v=>v.kind==='procedure');
@@ -110,4 +110,39 @@ test('ICS keeps tentative dates, correct UTF-8 folding and no undated medical ta
  assert.equal((content.match(/STATUS:TENTATIVE/g)||[]).length,plan.visits.length+1);
  assert.ok(content.includes('DTSTART;VALUE=DATE:20270308'));assert.ok(content.includes('Событие\\, с\\; деталями\\n'));
  assert.ok(content.split('\r\n').every(line=>new TextEncoder().encode(line).length<=75));
+});
+test('automatic picks vary across seeds and remain relevant to selected goals',()=>{
+ const variants=new Set();
+ for(let seed=0;seed<100;seed++){
+  const input={...base,autoPick:true,seed:String(seed),date:addDays(TODAY,120),goals:['glow','body-contours'],gentle:true};
+  const choices=automaticChoices(input,TODAY);variants.add(choices.glow.procedureId);
+  for(const [goal,choice]of Object.entries(choices)){
+   const p=PROCEDURE_MAP.get(choice.procedureId);assert.ok(p.goals.includes(goal));assert.ok(!p.injection);assert.ok(!p.doctorOnly);assert.equal(choice.variantId,'');
+  }
+  assertValidPlan(createPlan(input,TODAY),input);
+ }
+ assert.ok(variants.size>1,'several suitable procedure families appear');
+});
+test('automatic picks prefer methods fitting the event horizon',()=>{
+ for(const gentle of[true,false])for(let seed=0;seed<30;seed++){
+  const input={...base,autoPick:true,seed:String(seed),date:addDays(TODAY,16),goals:['glow','hydration','body-contours'],gentle};
+  for(const choice of Object.values(automaticChoices(input,TODAY)))assert.ok(PROCEDURE_MAP.get(choice.procedureId).bufferDays+2<=16);
+  assertValidPlan(createPlan(input,TODAY),input);
+ }
+});
+test('saved automatic selections stay fixed after reopening and preserve their seed',()=>{
+ const input={...base,autoPick:true,seed:'saved-selection-22',goals:['glow','hydration','body-contours'],date:addDays(TODAY,120)};
+ const first=createPlan(input,TODAY),repeat=createPlan(input,TODAY);
+ assert.deepEqual(first.input.choices,repeat.input.choices);
+ assert.equal(first.input.selectionLocked,true);assert.equal(first.input.seed,input.seed);
+ const reopened=createPlan({...first.input,screening:'clear'},addDays(TODAY,5));
+ assert.deepEqual(reopened.input.choices,first.input.choices);
+});
+test('automatic variety does not randomly prescribe medical interventions',()=>{
+ for(let seed=0;seed<30;seed++){
+  const input={...base,autoPick:true,seed:String(seed),goals:['hair','skin-health','women-health','wellbeing','rehabilitation'],gentle:false};
+  const plan=createPlan(input,TODAY);assert.equal(procedureVisits(plan).length,0);
+  assert.ok(plan.visits.some(v=>v.procedureId==='consult-gynecology'));
+  assert.ok(plan.visits.some(v=>v.procedureId==='consult-trichology'));
+ }
 });

@@ -1,5 +1,5 @@
-import { PROCEDURES, PROCEDURE_MAP, GOALS, CLINICAL_NOTE, LEGACY_PROCEDURE_IDS } from './catalog.mjs?v=2';
-import { moscowToday, parseDate, addDays, daysBetween, formatDate } from './dates.mjs?v=2';
+import { PROCEDURES, PROCEDURE_MAP, GOALS, CLINICAL_NOTE, LEGACY_PROCEDURE_IDS } from './catalog.mjs?v=3';
+import { moscowToday, parseDate, addDays, daysBetween, formatDate } from './dates.mjs?v=3';
 const GOAL_MAP=new Map(GOALS.map(g=>[g.id,g]));
 const canonical=id=>LEGACY_PROCEDURE_IDS[id]||id;
 export function normalizeGoals(input){
@@ -23,6 +23,28 @@ export function chooseProcedure(input){
  if(options.some(p=>p.id===requested))return PROCEDURE_MAP.get(requested);
  const preferred={glow:'histolab',hydration:input.gentle?'histolab':'biorevitalization',texture:'mandelac',tone:'ipl',firmness:input.gentle?'indiba':'rf',expression:'botulinum',lips:'contour','body-tone':input.gentle?'indiba-body':'rf','body-contours':'rsleek','body-skin':'arosha','hair-removal':'laser-women',hair:'consult-trichology',permanent:'permanent','skin-health':'consult-dermatology','women-health':'consult-gynecology',wellbeing:'preventive',rehabilitation:'rehabilitation'};
  return options.find(p=>p.id===preferred[input.goal])||options.find(p=>p.category!=='consultation')||options[0]||null;
+}
+function sampleIndex(seed,key,length){
+ let hash=2166136261;
+ for(const char of `${seed}:${key}`)hash=Math.imul(hash^char.codePointAt(0),16777619)>>>0;
+ return hash%length;
+}
+export function automaticChoices(input,today=moscowToday()){
+ const choices={},picked=[],days=daysBetween(today,input.date);
+ const clinicalGoals=new Set(['hair','skin-health','women-health','wellbeing','rehabilitation']);
+ for(const goal of normalizeGoals(input)){
+  let p;
+  if(clinicalGoals.has(goal))p=chooseProcedure({goal,gentle:input.gentle!==false});
+  else{
+   const eligible=eligibleProcedures({goal,gentle:input.gentle!==false}).filter(p=>!p.doctorOnly&&p.category!=='consultation');
+   const fitting=eligible.filter(p=>days>=p.bufferDays+2);
+   const pool=fitting.length?fitting:eligible;
+   p=picked.find(p=>pool.some(option=>option.id===p.id));
+   if(!p&&pool.length)p=pool[sampleIndex(input.seed||'nouvelle',goal,pool.length)];
+  }
+  if(p){choices[goal]={procedureId:p.id,variantId:''};if(!picked.some(previous=>previous.id===p.id))picked.push(p);}
+ }
+ return choices;
 }
 function normalizeSelection(value,goals=[],explicit=false){
  if(typeof value==='string')value={procedureId:value};
@@ -62,12 +84,13 @@ export function createPlan(input,today=moscowToday()){
  const days=daysBetween(today,input.date);
  if(days<1)throw new Error('Выберите событие начиная с завтрашнего дня.');
  if(days>730)throw new Error('Выберите дату в пределах двух лет.');
+ if(input.autoPick===true&&input.selectionLocked!==true)input={...input,choices:automaticChoices(input,today),procedureId:''};
  const goals=normalizeGoals(input), selections=resolveSelections(input);
  if(!goals.length&&!selections.length)throw new Error('Выберите хотя бы одну область или услугу.');
  const eventName=String(input.eventName||'Моё событие').trim().slice(0,60)||'Моё событие';
  const safeChoices={};for(const goal of goals){const c=input.choices?.[goal];if(c&&PROCEDURE_MAP.has(canonical(c.procedureId)))safeChoices[goal]={procedureId:canonical(c.procedureId),variantId:String(c.variantId||'')};}
  const base={version:2,created:today,eventDate:input.date,eventName,goal:goals[0]||'',goals,days,note:CLINICAL_NOTE,
-  input:{date:input.date,eventName,eventId:input.eventId,goals,gentle:input.gentle!==false,course:input.course===true,choices:safeChoices,manualServices:selections.filter(s=>s.explicit).map(s=>({procedureId:s.procedureId,variantId:s.variantId}))},
+  input:{date:input.date,eventName,eventId:input.eventId,goals,gentle:input.gentle!==false,course:input.course===true,autoPick:input.autoPick===true,seed:String(input.seed||''),selectionLocked:true,choices:safeChoices,manualServices:selections.filter(s=>s.explicit).map(s=>({procedureId:s.procedureId,variantId:s.variantId}))},
   visits:[],pending:[],procedures:[],procedure:null,messages:[],courseComplete:true,status:'consultation'};
  const consultations=new Map(), scheduled=[];
  function consultation(id){

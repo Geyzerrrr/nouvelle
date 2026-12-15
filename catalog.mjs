@@ -1,4 +1,4 @@
-import { SERVICE_VARIANTS } from './services-data.mjs?v=2';
+import { SERVICE_VARIANTS } from './services-data.mjs?v=3';
 export const BOOKING_URL='https://klientiks.ru/app2/OOOKLINIKA?utm_source=planer';
 export const CLINIC_URL='https://nouvelle.clinic';
 export const CATALOG_CHECKED='2026-12-15';

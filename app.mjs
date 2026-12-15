@@ -1,5 +1,5 @@
-import { BOOKING_URL, PROCEDURES, GOALS, CLINICAL_NOTE, CATALOG_CHECKED, REGIONS, CATEGORY_LABELS, PROCEDURE_MAP } from './catalog.mjs?v=2';
-import { moscowToday, addDays, daysBetween, nextAnnual, formatDate, plural, eligibleProcedures, chooseProcedure, createPlan, planText, exportCalendar, parseDate, normalizeGoals, resolveSelections, eligibleVariants, variantNeedsNeedles } from './planner.mjs?v=2';
+import { BOOKING_URL, PROCEDURES, GOALS, CLINICAL_NOTE, CATALOG_CHECKED, REGIONS, CATEGORY_LABELS, PROCEDURE_MAP } from './catalog.mjs?v=3';
+import { moscowToday, addDays, daysBetween, nextAnnual, formatDate, plural, createPlan, planText, exportCalendar, parseDate, normalizeGoals, variantNeedsNeedles } from './planner.mjs?v=3';
 
 const icons = {
   calendar: '<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4m8-4v4M4 11h16m-11 4h2m3 0h1"/>',
@@ -37,7 +37,7 @@ const EVENTS = [
 ];
 const STORAGE_KEY = 'nouvelle.beauty-plan.v1';
 const today = () => moscowToday();
-let state = { view: 'planner', step: 1, eventId: 'newyear', eventName: 'Новый год', date: nextAnnual(12, 31), goal: 'glow', goals: ['glow'], choices: {}, manualServices: [], catalogQuery: '', catalogRegion: 'all', catalogCategory: 'all', gentle: true, course: false, screening: '', consent: false, procedureId: '', error: '', plan: null, saved: false, completed: [], month: nextAnnual(12, 31).slice(0, 7) };
+let state = { view: 'planner', step: 1, eventId: 'newyear', eventName: 'Новый год', date: nextAnnual(12, 31), goal: 'glow', goals: ['glow'], choices: {}, manualServices: [], catalogQuery: '', catalogRegion: 'all', catalogCategory: 'all', gentle: true, course: false, autoPick: true, seed: '', selectionLocked: false, screening: '', consent: false, procedureId: '', error: '', plan: null, saved: false, completed: [], month: nextAnnual(12, 31).slice(0, 7) };
 let savedRecord = null;
 try { const item = localStorage.getItem(STORAGE_KEY); if (item) { const parsed = JSON.parse(item); if ([1,2].includes(parsed?.version) && parseDate(parsed.input?.date) && (normalizeGoals(parsed.input).length || parsed.input.manualServices?.length)) savedRecord = parsed; } } catch { /* Private modes may disable storage. */ }
 function notify(message) {
@@ -85,22 +85,9 @@ function wishesForm() {
  }).join('');
  return `<div class="section-heading"><span class="section-kicker">ТОЛЬКО ВАЖНОЕ ДЛЯ ВАС</span><h2>На чём сделаем акцент?</h2><p>Отметьте несколько областей — соберём их в один план.</p></div>${goalsHTML}
  <fieldset class="mode-field"><legend>Какие процедуры вам подходят?</legend><div class="segmented"><button data-gentle="true" class="${state.gentle?'active':''}" aria-pressed="${state.gentle}">Без уколов</button><button data-gentle="false" class="${!state.gentle?'active':''}" aria-pressed="${!state.gentle}">На всё готовы</button></div><p class="field-help">${state.gentle?'Уходы, массажи, пилинги и аппаратные методики без инъекций и микроигл.':'Можно рассмотреть и инъекции, и аппаратные методики. Конкретные процедуры согласуем с врачом.'}</p></fieldset>
- ${selected.length?`<div class="choices-heading"><h3>Ваши направления заботы</h3><p>Оставьте предложенный вариант или выберите другой.</p></div>${selected.map(goalChoiceHTML).join('')}`:''}
- ${state.manualServices.length?`<div class="manual-services"><h3>Добавлено из каталога</h3>${state.manualServices.map((item,i)=>{const p=PROCEDURE_MAP.get(item.procedureId),v=p?.variants.find(v=>v.id===item.variantId);return p?`<div><p><strong>${escape(p.title)}</strong>${v?`<span>${escape(v.title)}</span>`:''}</p><button class="text-button" data-remove-service="${i}">Убрать</button></div>`:'';}).join('')}</div>`:''}
- <button class="text-button" data-view="catalog">Добавить другую услугу из каталога</button>
- ${resolveSelections(state).some(s=>PROCEDURE_MAP.get(s.procedureId)?.courseSupported)?`<label class="check-row course-choice"><input id="course" type="checkbox" ${state.course?'checked':''}><span><strong>Рассмотреть курс</strong><small>Для методик с курсовыми программами добавим пример расписания. Число сеансов и интервалы согласуются со специалистом.</small></span></label>`:''}${formError()}
+ <label class="check-row compact-course"><input id="course" type="checkbox" ${state.course?'checked':''}><span>Можно рассмотреть курс процедур</span></label>${formError()}
  <div class="form-actions"><button class="text-button" data-action="back">Назад</button><button class="button primary" data-action="next">Продолжить</button></div>`;
 }
-function goalChoiceHTML(id){
- const goal=GOALS.find(g=>g.id===id),options=eligibleProcedures({goal:id,gentle:state.gentle});
- const manual=state.manualServices.find(s=>PROCEDURE_MAP.get(s.procedureId)?.goals.includes(id));
- if(manual)return `<div class="goal-choice manual-choice"><strong>${escape(goal.title)}</strong><p>Услуга выбрана в каталоге: ${escape(PROCEDURE_MAP.get(manual.procedureId).title)}</p></div>`;
- const chosen=chooseProcedure({goal:id,gentle:state.gentle,procedureId:state.choices[id]?.procedureId});
- if(!chosen)return `<div class="goal-choice"><strong>${escape(goal.title)}</strong><p>В этом режиме варианты подберёт врач. Включим задачу в план для обсуждения.</p></div>`;
- const variants=eligibleVariants(chosen,id,state.gentle);
- return `<div class="goal-choice"><label class="field-label" for="choice-${id}">${escape(goal.title)}</label><select id="choice-${id}" data-goal-choice="${id}">${options.map(p=>`<option value="${p.id}" ${p.id===chosen.id?'selected':''}>${escape(p.title)}</option>`).join('')}</select><label class="variant-label" for="variant-${id}">Зона или вариант</label><select id="variant-${id}" data-goal-variant="${id}"><option value="">Подберёт специалист</option>${variants.map(v=>`<option value="${v.id}" ${state.choices[id]?.variantId===v.id?'selected':''}>${escape(v.title)}</option>`).join('')}</select>${chosen.doctorOnly?'<p class="field-help">Необходимость и дату этой услуги определит врач.</p>':''}</div>`;
-}
-
 function screeningForm() {
   return `<div class="section-heading"><span class="section-kicker">ЗАБОТА — ПРЕЖДЕ ВСЕГО</span><h2>Пара важных деталей</h2><p>Чтобы выбрать подходящий формат плана.</p></div>
   <div class="screening-intro">${icon('shield')}<p>Планер предназначен для взрослых. Он не проводит диагностику и не проверяет все противопоказания.</p></div>
@@ -201,7 +188,7 @@ function generate() {
   if (!state.screening) state.error = 'Выберите один из вариантов об особенностях здоровья.';
   else if (!state.consent) state.error = 'Подтвердите, что согласуете процедуры и сроки с врачом.';
   else {
-    try { state.plan = createPlan(state); state.saved = false; state.completed = []; state.month = state.plan.visits[0].date.slice(0, 7); go('plan'); return; }
+    try { state.autoPick=true;state.selectionLocked=false;state.choices={};state.seed=String(Math.floor(Math.random()*4294967296));state.plan = createPlan(state); state.saved = false; state.completed = []; state.month = state.plan.visits[0].date.slice(0, 7); go('plan'); return; }
     catch (error) { state.error = error.message; }
   }
   render(); focusForm();
@@ -217,7 +204,7 @@ function loadSaved() {
   if (!savedRecord || savedRecord.input.date <= today()) return;
   try {
     const input = savedRecord.input;
-    const safe = {date:input.date,eventName:String(input.eventName||'').slice(0,60),eventId:EVENTS.some(e=>e.id===input.eventId)?input.eventId:'custom',goals:normalizeGoals(input),gentle:input.gentle!==false,course:input.course===true,choices:input.choices&&typeof input.choices==='object'?input.choices:{},manualServices:Array.isArray(input.manualServices)?input.manualServices.slice(0,100):[],procedureId:input.procedureId||'',screening:savedRecord.consultationOnly?'consult':'clear'};
+    const safe = {date:input.date,eventName:String(input.eventName||'').slice(0,60),eventId:EVENTS.some(e=>e.id===input.eventId)?input.eventId:'custom',goals:normalizeGoals(input),autoPick:input.autoPick===true,seed:String(input.seed||''),selectionLocked:input.selectionLocked===true,gentle:input.gentle!==false,course:input.course===true,choices:input.choices&&typeof input.choices==='object'?input.choices:{},manualServices:Array.isArray(input.manualServices)?input.manualServices.slice(0,100):[],procedureId:input.procedureId||'',screening:savedRecord.consultationOnly?'consult':'clear'};
     // Rebuild against today's date; never trust stored procedure text or old slots.
     state = { ...state, ...safe, plan: createPlan(safe), saved: true, completed: Array.isArray(savedRecord.completed) ? savedRecord.completed.filter(x => typeof x === 'string').slice(0, 500) : [] };
     state.month = state.plan.visits[0].date.slice(0, 7); state.screening = ''; state.consent = false;
@@ -248,8 +235,6 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const el = e.target;
   if(el.dataset.goalCheckbox){const id=el.dataset.goalCheckbox;state.goals=el.checked?[...new Set([...state.goals,id])]:state.goals.filter(g=>g!==id);state.goal=state.goals[0]||'';delete state.choices[id];state.error='';render();document.querySelector(`#goal-${id}`)?.focus({preventScroll:true});}
-  if(el.dataset.goalChoice){state.choices[el.dataset.goalChoice]={procedureId:el.value,variantId:''};render();}
-  if(el.dataset.goalVariant){const id=el.dataset.goalVariant,p=chooseProcedure({goal:id,gentle:state.gentle,procedureId:state.choices[id]?.procedureId});state.choices[id]={procedureId:p.id,variantId:el.value};}
   if(el.id==='catalog-category'){state.catalogCategory=el.value;updateCatalogResults();}
   if (el.id === 'course') state.course = el.checked;
   if (el.id === 'consent') state.consent = el.checked;
